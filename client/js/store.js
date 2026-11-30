@@ -15,7 +15,7 @@ export const DEFAULT_LAYOUT = {
   topbar: 'top',
 };
 const DEFAULT_PREFS = {
-  theme: 'ember', layout: DEFAULT_LAYOUT, devMode: false, embers: true, chatStyle: 'bubbles', sounds: true,
+  theme: 'ember', layout: DEFAULT_LAYOUT, devMode: false, chatStyle: 'bubbles', sounds: true,
   desktopNotifs: true, background: '', mic: '', speaker: '', camera: '', noiseSuppression: true, echoCancellation: true,
   plugins: {}, customCss: '',
 };
@@ -149,7 +149,6 @@ export const applyPrefs = () => {
   const root = document.documentElement;
   root.dataset.theme = S.prefs.theme;
   root.dataset.chat = S.prefs.chatStyle;
-  root.dataset.embers = S.prefs.embers ? 'on' : 'off';
   let style = document.getElementById('pyre-custom-css');
   if (!style) {
     style = document.createElement('style');
@@ -628,6 +627,8 @@ export const gwSend = (op, d) => {
 };
 
 // ------------------------------------------------------------------ session
+// True once this device has signed in before; the sign-in screen opens on "Create account" otherwise.
+export const isReturning = () => stored('pyre.returning', false);
 export const normalizeServer = (s) => {
   let v = String(s || '').trim().replace(/\/+$/, '');
   if (!v) v = DEFAULT_SERVER;
@@ -649,13 +650,24 @@ async function start() {
 }
 export async function signIn(mode, { server, username, password, displayName }) {
   const url = normalizeServer(server);
-  const health = await api('GET', '/health', undefined, { server: url, token: null });
+  // The local server can take a moment to start right after Pyre opens, so give it a few tries.
+  let health = null;
+  for (let attempt = 0; ; attempt++) {
+    try {
+      health = await api('GET', '/health', undefined, { server: url, token: null });
+      break;
+    } catch (e) {
+      if (attempt >= 5 || e.status) throw e;
+      await new Promise((r) => setTimeout(r, 700));
+    }
+  }
   if (!health || health.name !== 'Pyre') throw new Error("That address isn't a Pyre server");
   const r = await api('POST', mode === 'register' ? '/auth/register' : '/auth/login', { username, password, displayName }, { server: url, token: null });
   S.server = url;
   S.token = r.token;
   store('pyre.server', url);
   store('pyre.token', r.token);
+  store('pyre.returning', true);
   await start();
 }
 export function signOut(expired = false) {

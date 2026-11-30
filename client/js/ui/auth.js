@@ -1,10 +1,10 @@
 // Sign-in and account creation.
 import { html, cls, useState } from '../lib.js';
-import { S, signIn, signOut, DEFAULT_SERVER } from '../store.js';
+import { S, signIn, signOut, isReturning, DEFAULT_SERVER } from '../store.js';
 import { Icon, Logo, Btn, Field, Spinner } from './common.js';
 
 export function AuthScreen() {
-  const [mode, setMode] = useState('login');
+  const [mode, setMode] = useState(isReturning() ? 'login' : 'register');
   const [f, setF] = useState({ server: S.server || DEFAULT_SERVER, username: '', password: '', displayName: '' });
   const [showServer, setShowServer] = useState(false);
   const [err, setErr] = useState('');
