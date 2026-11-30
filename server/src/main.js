@@ -1,6 +1,7 @@
 // Pyre server: wires storage, API and gateway onto one HTTP server.
 import http from 'node:http';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { openDb } from './db.js';
@@ -14,7 +15,7 @@ const pkg = JSON.parse(fs.readFileSync(path.join(here, '..', 'package.json'), 'u
 
 export function createPyreServer({ dataDir, clientDir = null, quiet = false, iceServers } = {}) {
   const memory = dataDir === ':memory:';
-  const uploadDir = path.resolve(memory ? fs.mkdtempSync(path.join(process.env.TMPDIR || '/tmp', 'pyre-up-')) : path.join(dataDir, 'uploads'));
+  const uploadDir = path.resolve(memory ? fs.mkdtempSync(path.join(os.tmpdir(), 'pyre-up-')) : path.join(dataDir, 'uploads'));
   fs.mkdirSync(uploadDir, { recursive: true });
   const cfg = {
     version: pkg.version,
