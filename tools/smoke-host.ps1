@@ -20,8 +20,9 @@ try {
   if ($StandardUser) {
     # A brand-new Windows account that is not an administrator: the closest thing to a normal PC.
     $user = 'pyretest'
-    $plain = 'Pyre-' + [guid]::NewGuid().ToString('N').Substring(0, 12) + 'aA1!'
-    & net.exe user $user $plain /add | Out-Null
+    $plain = 'Py1!' + [guid]::NewGuid().ToString('N').Substring(0, 10) # net.exe prompts above 14 characters
+    & net.exe user $user /delete 2>$null | Out-Null
+    & net.exe user $user $plain /add | Out-Host
     & icacls.exe $work /grant 'Everyone:(OI)(CI)F' | Out-Null
     & icacls.exe $App /grant 'Users:(OI)(CI)RX' /T /Q | Out-Null
     $cred = New-Object System.Management.Automation.PSCredential("$env:COMPUTERNAME\$user", (ConvertTo-SecureString $plain -AsPlainText -Force))
