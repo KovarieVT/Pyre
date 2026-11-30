@@ -21,7 +21,7 @@ namespace Pyre
 
         public static string Dir
         {
-            get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Pyre"); }
+            get { return Path.Combine(AppPaths.Roaming, "Pyre"); }
         }
 
         private static string FilePath

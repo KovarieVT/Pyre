@@ -121,9 +121,8 @@ jobs:
       # The first run has no administrator rights, which is how Pyre runs on a normal PC.
       - name: Smoke test Pyre.exe as a standard user
         timeout-minutes: 6
-        continue-on-error: true
         shell: pwsh
-        run: ./tools/smoke-host.ps1 -App (Resolve-Path dist/Pyre).Path -Name user -StandardUser -Expect '^ui-ready secure=True .*server=True admin=False'
+        run: ./tools/smoke-host.ps1 -App (Resolve-Path dist/Pyre).Path -Name user -StandardUser -Expect '^ui-ready secure=True .*server=True admin=False folder=C:\\Users\\pyretest\\'
 
       - name: Smoke test Pyre.exe as administrator
         timeout-minutes: 6
@@ -134,6 +133,11 @@ jobs:
         timeout-minutes: 6
         shell: pwsh
         run: ./tools/smoke-host.ps1 -App (Resolve-Path dist/Pyre).Path -Name badfolder -Set 'PYRE_TEST_WEBVIEW_FOLDER=C:\Windows\win.ini\nope' -Expect '^ui-ready secure=True .*folder=.*AppData.Local.Pyre'
+
+      - name: Smoke test, interface loads from the local server when the folder cannot be mapped
+        timeout-minutes: 6
+        shell: pwsh
+        run: ./tools/smoke-host.ps1 -App (Resolve-Path dist/Pyre).Path -Name nomapping -Set 'PYRE_TEST_NO_MAPPING=1' -Expect '^ui-ready secure=True href=http://127.0.0.1:7979/ server=True'
 
       - name: Smoke test, no WebView2 falls back to the browser
         timeout-minutes: 6

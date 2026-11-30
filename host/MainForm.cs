@@ -43,6 +43,8 @@ namespace Pyre
         private WebView2 web;         // null until WebView2 has started
         private string webFolder = ""; // the WebView2 data folder that worked
         private bool browserMode;     // WebView2 could not start: Pyre is open in the default browser instead
+        private bool uiFromServer;    // the interface is loaded from the local server instead of the ui folder
+        private bool uiReady;         // the interface has loaded and reported in
         private bool quitting;
         private bool triedHttps;
         private DateTime lastBalloon = DateTime.MinValue;
@@ -82,7 +84,8 @@ namespace Pyre
         {
             base.OnLoad(e);
             ApplyCaption("#0b0404");
-            Program.Log("Pyre " + Application.ProductVersion + " starting from " + appDir + (IsElevated() ? " (administrator)" : ""));
+            Program.Log("Pyre " + Application.ProductVersion + " starting from " + appDir + (IsElevated() ? " (administrator)" : "") +
+                        " | settings in " + HostConfig.Dir + " | local data in " + AppPaths.Local + " | working folder " + Environment.CurrentDirectory);
             if (cfg.LocalServer) server.Start(cfg.Port, cfg.Lan);
             if (smokeFile != null)
             {
@@ -140,9 +143,9 @@ namespace Pyre
             var list = new List<string>();
             var forced = Environment.GetEnvironmentVariable("PYRE_TEST_WEBVIEW_FOLDER"); // used by the automated build
             if (!string.IsNullOrEmpty(forced)) list.Add(forced);
-            list.Add(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Pyre", "WebView2" + suffix));
+            list.Add(Path.Combine(AppPaths.Local, "Pyre", "WebView2" + suffix));
             list.Add(Path.Combine(HostConfig.Dir, "WebView2" + suffix));
-            list.Add(Path.Combine(Path.GetTempPath(), "Pyre.WebView2" + suffix));
+            try { list.Add(Path.Combine(Path.GetTempPath(), "Pyre.WebView2" + suffix)); } catch { }
             return list;
         }
 
@@ -151,6 +154,14 @@ namespace Pyre
             if (Environment.GetEnvironmentVariable("PYRE_TEST_NO_WEBVIEW") == "1") throw new InvalidOperationException("WebView2 disabled for testing");
             try { Program.Log("WebView2 runtime " + CoreWebView2Environment.GetAvailableBrowserVersionString()); }
             catch (Exception ex) { Program.Log("WebView2 runtime not found: " + ex.Message); }
+            // These system-wide variables silently override the folder and engine an app asks for.
+            foreach (var name in new[] { "WEBVIEW2_USER_DATA_FOLDER", "WEBVIEW2_BROWSER_EXECUTABLE_FOLDER", "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", "WEBVIEW2_RELEASE_CHANNEL_PREFERENCE" })
+            {
+                var value = Environment.GetEnvironmentVariable(name);
+                if (string.IsNullOrEmpty(value)) continue;
+                Program.Log("Ignoring environment override " + name + "=" + value);
+                Environment.SetEnvironmentVariable(name, null);
+            }
 
             Exception last = null;
             var folders = DataFolders();
@@ -163,6 +174,7 @@ namespace Pyre
                 WebView2 view = null;
                 try
                 {
+                    if (!Path.IsPathRooted(folder)) throw new IOException("Not a full path: " + folder);
                     Directory.CreateDirectory(folder);
                     var probe = Path.Combine(folder, "write-test-" + Guid.NewGuid().ToString("N") + ".tmp");
                     File.WriteAllText(probe, "ok");
@@ -200,7 +212,6 @@ namespace Pyre
 
         private void Configure(CoreWebView2 core)
         {
-            core.SetVirtualHostNameToFolderMapping(UiHost, Path.Combine(appDir, "ui"), CoreWebView2HostResourceAccessKind.Allow);
             core.Settings.AreDefaultContextMenusEnabled = false;
             core.Settings.IsStatusBarEnabled = false;
             core.Settings.AreDevToolsEnabled = true;
@@ -222,14 +233,56 @@ namespace Pyre
                 e.Cancel = true;
                 OpenExternal(e.Uri);
             };
+            // If the interface fails to load one way, try the next: http, then https, then the local server.
             core.NavigationCompleted += (s, e) =>
             {
-                if (e.IsSuccess || triedHttps) return;
-                triedHttps = true;
-                core.Navigate("https://" + UiHost + "/index.html");
+                if (e.IsSuccess || uiReady || e.WebErrorStatus == CoreWebView2WebErrorStatus.OperationCanceled) return;
+                Program.Log("The interface failed to load from " + core.Source + " (" + e.WebErrorStatus + ")");
+                if (uiFromServer) return;
+                if (!triedHttps)
+                {
+                    triedHttps = true;
+                    core.Navigate("https://" + UiHost + "/index.html");
+                    return;
+                }
+                uiFromServer = true;
+                LoadInterface(core);
             };
             core.WebMessageReceived += OnWebMessage;
-            core.Navigate("http://" + UiHost + "/index.html");
+
+            try
+            {
+                if (Environment.GetEnvironmentVariable("PYRE_TEST_NO_MAPPING") == "1") throw new InvalidOperationException("folder mapping disabled for testing");
+                core.SetVirtualHostNameToFolderMapping(UiHost, Path.Combine(appDir, "ui"), CoreWebView2HostResourceAccessKind.Allow);
+            }
+            catch (Exception ex)
+            {
+                Program.Log("Could not map the interface folder (0x" + ex.HResult.ToString("X8") + " " + ex.Message + "); loading it from the local server instead");
+                uiFromServer = true;
+            }
+            LoadInterface(core);
+        }
+
+        private async void LoadInterface(CoreWebView2 core)
+        {
+            try
+            {
+                if (!uiFromServer)
+                {
+                    core.Navigate("http://" + UiHost + "/index.html");
+                    return;
+                }
+                if (!await WaitForServer())
+                {
+                    Program.Log("The local server did not answer, so the interface could not be loaded from it");
+                    return;
+                }
+                core.Navigate(BrowserUrl);
+            }
+            catch (Exception ex)
+            {
+                Program.Log(ex);
+            }
         }
 
         // ------------------------------------------------------------ browser fallback
@@ -244,15 +297,7 @@ namespace Pyre
         /// </summary>
         private async Task<bool> StartBrowserMode()
         {
-            if (!server.Installed) return false;
-            if (!server.Running) server.Start(cfg.Port, cfg.Lan);
-            var up = false;
-            for (var i = 0; i < 40 && !up; i++)
-            {
-                up = await Task.Run(() => ServerAnswers());
-                if (!up) await Task.Delay(250);
-            }
-            if (!up)
+            if (!await WaitForServer())
             {
                 Program.Log("Browser fallback failed: the local server did not answer on port " + cfg.Port);
                 return false;
@@ -280,6 +325,19 @@ namespace Pyre
             return true;
         }
 
+        /// <summary>Makes sure the local server is running and answering (it serves the interface too).</summary>
+        private async Task<bool> WaitForServer()
+        {
+            if (!server.Installed) return false;
+            if (!server.Running) server.Start(cfg.Port, cfg.Lan);
+            for (var i = 0; i < 40; i++)
+            {
+                if (await Task.Run(() => ServerAnswers())) return true;
+                await Task.Delay(250);
+            }
+            return false;
+        }
+
         private bool ServerAnswers()
         {
             try
@@ -295,11 +353,12 @@ namespace Pyre
             catch { return false; }
         }
 
-        private static bool IsOurs(string uri)
+        private bool IsOurs(string uri)
         {
             Uri u;
             if (!Uri.TryCreate(uri, UriKind.Absolute, out u)) return false;
             if (u.Scheme == "about" || u.Scheme == "blob" || u.Scheme == "data" || u.Scheme == "devtools") return true;
+            if (uiFromServer && u.IsLoopback && u.Port == cfg.Port) return true;
             return string.Equals(u.Host, UiHost, StringComparison.OrdinalIgnoreCase);
         }
 
@@ -322,6 +381,7 @@ namespace Pyre
             switch (Str(m, "type"))
             {
                 case "ready":
+                    uiReady = true;
                     SendState();
                     if (smokeFile != null)
                     {
