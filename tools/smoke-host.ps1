@@ -9,14 +9,25 @@ param(
   [string[]]$Set = @()
 )
 $ErrorActionPreference = 'Stop'
-$out = Join-Path $env:TEMP "pyre-$Name.txt"
+$work = 'C:\pyre-smoke'
+New-Item -ItemType Directory -Force $work | Out-Null
+$out = Join-Path $work "pyre-$Name.txt"
 $log = Join-Path $env:APPDATA 'Pyre\host.log'
-Remove-Item $out, $log -ErrorAction SilentlyContinue
+$groups = Join-Path $work "pyre-$Name-groups.txt"
+Remove-Item $out, $log, $groups -ErrorAction SilentlyContinue
 foreach ($kv in $Set) { $k, $v = $kv -split '=', 2; Set-Item "env:$k" $v }
 try {
   if ($StandardUser) {
-    & runas.exe /trustlevel:0x20000 "cmd /c whoami /groups > $env:TEMP\pyre-$Name-groups.txt" | Out-Null
-    & runas.exe /trustlevel:0x20000 "$App\Pyre.exe --smoke-test $out" | Out-Host
+    # A brand-new Windows account that is not an administrator: the closest thing to a normal PC.
+    $user = 'pyretest'
+    $plain = 'Pyre-' + [guid]::NewGuid().ToString('N').Substring(0, 12) + 'aA1!'
+    & net.exe user $user $plain /add | Out-Null
+    & icacls.exe $work /grant 'Everyone:(OI)(CI)F' | Out-Null
+    & icacls.exe $App /grant 'Users:(OI)(CI)RX' /T /Q | Out-Null
+    $cred = New-Object System.Management.Automation.PSCredential("$env:COMPUTERNAME\$user", (ConvertTo-SecureString $plain -AsPlainText -Force))
+    $log = "C:\Users\$user\AppData\Roaming\Pyre\host.log"
+    Start-Process cmd.exe -ArgumentList '/c', "whoami /groups > $groups" -Credential $cred -LoadUserProfile -WorkingDirectory $work -Wait
+    Start-Process "$App\Pyre.exe" -ArgumentList '--smoke-test', $out -Credential $cred -LoadUserProfile -WorkingDirectory $work | Out-Null
   } else {
     Start-Process "$App\Pyre.exe" -ArgumentList '--smoke-test', $out | Out-Null
   }
@@ -28,7 +39,6 @@ try {
 }
 $result = if (Test-Path $out) { (Get-Content $out -Raw).Trim() } else { 'no result: Pyre.exe did not finish' }
 Write-Host "Result ($Name): $result"
-$groups = "$env:TEMP\pyre-$Name-groups.txt"
 if (Test-Path $groups) { Write-Host '--- privilege level of that run'; Get-Content $groups | Select-String 'Mandatory Label|Administrators' | ForEach-Object { Write-Host $_.Line.Trim() } }
 if (Test-Path $log) { Write-Host '--- host.log'; Get-Content $log | ForEach-Object { Write-Host $_ } }
 if ($result -notmatch $Expect) { throw "Unexpected result for '$Name': $result" }
