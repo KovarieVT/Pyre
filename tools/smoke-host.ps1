@@ -27,8 +27,10 @@ try {
     & icacls.exe $App /grant 'Users:(OI)(CI)RX' /T /Q | Out-Null
     $cred = New-Object System.Management.Automation.PSCredential("$env:COMPUTERNAME\$user", (ConvertTo-SecureString $plain -AsPlainText -Force))
     $log = "C:\Users\$user\AppData\Roaming\Pyre\host.log"
-    Start-Process cmd.exe -ArgumentList '/c', "whoami /groups > $groups" -Credential $cred -LoadUserProfile -WorkingDirectory $work -Wait
-    Start-Process "$App\Pyre.exe" -ArgumentList '--smoke-test', $out -Credential $cred -LoadUserProfile -WorkingDirectory $work | Out-Null
+    Remove-Item $log -ErrorAction SilentlyContinue
+    # -UseNewEnvironment gives the process that account's own variables (APPDATA, TEMP, ...) instead of ours.
+    Start-Process cmd.exe -ArgumentList '/c', "whoami /groups > $groups & set >> $groups" -Credential $cred -LoadUserProfile -UseNewEnvironment -WorkingDirectory $work -Wait
+    Start-Process "$App\Pyre.exe" -ArgumentList '--smoke-test', $out -Credential $cred -LoadUserProfile -UseNewEnvironment -WorkingDirectory $work | Out-Null
   } else {
     Start-Process "$App\Pyre.exe" -ArgumentList '--smoke-test', $out | Out-Null
   }
@@ -40,6 +42,6 @@ try {
 }
 $result = if (Test-Path $out) { (Get-Content $out -Raw).Trim() } else { 'no result: Pyre.exe did not finish' }
 Write-Host "Result ($Name): $result"
-if (Test-Path $groups) { Write-Host '--- privilege level of that run'; Get-Content $groups | Select-String 'Mandatory Label|Administrators' | ForEach-Object { Write-Host $_.Line.Trim() } }
+if (Test-Path $groups) { Write-Host '--- privilege level of that run'; Get-Content $groups | Select-String 'Mandatory Label|Administrators|^(LOCALAPPDATA|APPDATA|USERPROFILE|TEMP|USERNAME)=' | ForEach-Object { Write-Host $_.Line.Trim() } }
 if (Test-Path $log) { Write-Host '--- host.log'; Get-Content $log | ForEach-Object { Write-Host $_ } }
 if ($result -notmatch $Expect) { throw "Unexpected result for '$Name': $result" }
