@@ -16,7 +16,7 @@
     <Prefer32Bit>false</Prefer32Bit>
     <ApplicationIcon>app.ico</ApplicationIcon>
     <ApplicationManifest>app.manifest</ApplicationManifest>
-    <Version>0.1.1</Version>
+    <Version>0.1.2</Version>
     <Product>Pyre</Product>
     <Company>Pyre</Company>
     <Description>Pyre</Description>

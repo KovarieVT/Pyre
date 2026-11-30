@@ -3,6 +3,7 @@
 import { api } from './api.js';
 import { cmpId, debounce } from './lib.js';
 import { host } from './host.js';
+import { cleanTheme, themeCss } from './themes.js';
 
 const inHost = location.hostname === 'pyre.localhost' || location.protocol === 'file:';
 export const DEFAULT_SERVER = inHost ? 'http://127.0.0.1:7979' : location.origin;
@@ -17,7 +18,7 @@ export const DEFAULT_LAYOUT = {
 const DEFAULT_PREFS = {
   theme: 'ember', layout: DEFAULT_LAYOUT, devMode: false, chatStyle: 'bubbles', sounds: true,
   desktopNotifs: true, background: '', mic: '', speaker: '', camera: '', noiseSuppression: true, echoCancellation: true,
-  plugins: {}, customCss: '',
+  plugins: {}, customCss: '', customThemes: [],
 };
 const stored = (key, fallback) => {
   try {
@@ -59,10 +60,14 @@ export const S = {
   modals: [],
   menu: null,
   toasts: [],
+  themeDraft: null, // the theme being edited in Theme Studio (previewed live)
+  themeDraftIsNew: false,
   layoutEdit: false,
   focused: true,
   connectError: '',
 };
+const cleanThemes = (list) => (Array.isArray(list) ? list : []).slice(0, 50).map((t) => { try { return cleanTheme(t); } catch { return null; } }).filter(Boolean);
+S.prefs.customThemes = cleanThemes(S.prefs.customThemes);
 
 // ------------------------------------------------------------------ change notification + event bus
 const subs = new Set();
@@ -145,9 +150,20 @@ export const run = async (fn, okText) => {
 const syncPrefs = debounce(() => {
   if (S.token && S.phase === 'ready') api('PATCH', '/users/@me', { settings: { prefs: { ...S.prefs, background: '' } } }).catch(() => {});
 }, 1500);
+const BUILTIN_THEMES = ['ember', 'onyx', 'abyss', 'daylight'];
+export const customThemeById = (id) => (S.prefs.customThemes || []).find((t) => t.id === id) || null;
 export const applyPrefs = () => {
   const root = document.documentElement;
-  root.dataset.theme = S.prefs.theme;
+  // A custom theme (or the one being edited right now) is a block of generated CSS variables.
+  const custom = S.themeDraft || customThemeById(S.prefs.theme);
+  let vars = document.getElementById('pyre-theme-vars');
+  if (!vars) {
+    vars = document.createElement('style');
+    vars.id = 'pyre-theme-vars';
+    document.head.appendChild(vars);
+  }
+  vars.textContent = custom ? themeCss(custom) : '';
+  root.dataset.theme = custom ? 'custom' : BUILTIN_THEMES.includes(S.prefs.theme) ? S.prefs.theme : 'ember';
   root.dataset.chat = S.prefs.chatStyle;
   let style = document.getElementById('pyre-custom-css');
   if (!style) {
@@ -170,6 +186,15 @@ export const setPref = (key, value) => {
   changed();
 };
 export const setLayout = (patch) => setPref('layout', { ...S.prefs.layout, ...patch });
+export const saveCustomTheme = (theme) => {
+  const t = cleanTheme(theme);
+  setPref('customThemes', [...(S.prefs.customThemes || []).filter((x) => x.id !== t.id), t]);
+  return t;
+};
+export const deleteCustomTheme = (id) => {
+  if (S.prefs.theme === id) setPref('theme', 'ember');
+  setPref('customThemes', (S.prefs.customThemes || []).filter((x) => x.id !== id));
+};
 
 // ------------------------------------------------------------------ lookups
 export const cacheUser = (u) => {
@@ -392,7 +417,7 @@ const handlers = {
     S.connectError = '';
     const serverPrefs = d.user.settings && d.user.settings.prefs;
     if (!hadLocalPrefs && serverPrefs && S.phase !== 'ready') {
-      S.prefs = { ...S.prefs, ...serverPrefs, layout: { ...DEFAULT_LAYOUT, ...(serverPrefs.layout || {}) }, background: S.prefs.background };
+      S.prefs = { ...S.prefs, ...serverPrefs, layout: { ...DEFAULT_LAYOUT, ...(serverPrefs.layout || {}) }, background: S.prefs.background, customThemes: cleanThemes(serverPrefs.customThemes) };
       store('pyre.prefs', S.prefs);
       applyPrefs();
     }

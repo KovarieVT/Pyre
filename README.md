@@ -32,7 +32,7 @@ Right now the server is in local test mode.
 | Notifications | Mentions, replies, reactions, friend requests, role changes; sounds, taskbar flash and Windows notifications |
 | Library | Recently shared media, saved messages, collections |
 | Layout | Drag panels to rearrange them, resize any panel, compact sidebar, presets, top bar on top or bottom |
-| Themes | Ember (default), Onyx, Abyss, Daylight, your own background image, custom CSS |
+| Themes | Ember (default), Onyx, Abyss, Daylight; Theme Studio for making your own with color sliders, gradient color combos and live preview; share themes as a code or file; your own background image; custom CSS |
 | Plug-ins | Install JavaScript plug-ins from a file; three examples are built in |
 | Developer | Developer Mode (copy IDs), applications with bot tokens, a bot library in `sdk/` |
 

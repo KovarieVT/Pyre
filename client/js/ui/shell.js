@@ -9,6 +9,7 @@ import { VoiceBar, IncomingCall } from './voiceui.js';
 import { openSettings, THEMES } from './settings.js';
 import { openCreateCommunity, openStatus, setStatus, openProfile } from './dialogs.js';
 import { plugins } from '../plugins.js';
+import { ThemeStudio, openThemeStudio } from './themestudio.js';
 
 const NAV = [
   { page: 'home', label: 'Home', icon: 'house' },
@@ -79,8 +80,10 @@ function TopBar() {
   const [term, setTerm] = useState('');
   const page = S.route.page;
   const head = PAGE_HEAD[page];
-  const themeMenu = (e) => openMenu(e, [{ header: 'Theme' }, ...THEMES.map((t) => ({ label: t.name, icon: 'palette', checked: S.prefs.theme === t.id, onClick: () => setPref('theme', t.id) })),
-    'sep', { label: 'Appearance settings', icon: 'settings', onClick: () => openSettings('appearance') }]);
+  const mine = S.prefs.customThemes || [];
+  const pick = (t) => ({ label: t.name, icon: 'palette', checked: S.prefs.theme === t.id, onClick: () => setPref('theme', t.id) });
+  const themeMenu = (e) => openMenu(e, [{ header: 'Theme' }, ...THEMES.map(pick), mine.length > 0 && { header: 'Your themes' }, ...mine.map(pick),
+    'sep', { label: 'Create a theme…', icon: 'plus', onClick: () => openThemeStudio() }, { label: 'Appearance settings', icon: 'settings', onClick: () => openSettings('appearance') }]);
   return html`<header class=${cls('topbar', head && 'with-head')}>
     ${head ? html`<div class="page-head"><div class="page-head-icon"><${Icon} name=${head.icon} size=${64} /></div>
         <div class="page-head-text"><h1 class="page-title">${head.title}</h1><p class="page-sub">${head.sub}</p></div></div>`
@@ -217,7 +220,10 @@ function Shell() {
 export function App() {
   const [, tick] = useState(0);
   useEffect(() => subscribe(() => tick((n) => n + 1)), []);
-  return html`${S.phase === 'ready' ? html`<${Shell} />` : S.phase === 'auth' ? html`<${AuthScreen} />` : S.phase === 'connecting' ? html`<${Connecting} />` : null}
+  return html`<div class="root-row">
+      ${S.phase === 'ready' ? html`<${Shell} />` : S.phase === 'auth' ? html`<${AuthScreen} />` : S.phase === 'connecting' ? html`<${Connecting} />` : null}
+      ${S.phase === 'ready' && html`<${ThemeStudio} />`}
+    </div>
     <${ModalHost} /><${MenuHost} /><${ToastHost} />`;
 }
 export { dmName };

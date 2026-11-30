@@ -7,6 +7,8 @@ import { ImagePicker, moderation, openProfile } from './dialogs.js';
 import { plugins } from '../plugins.js';
 import { host } from '../host.js';
 import { voice, micLevel } from '../voice.js';
+import { themeSwatch } from '../themes.js';
+import { openThemeStudio, themeMenu, importThemeFile, importThemeCode } from './themestudio.js';
 
 export const THEMES = [
   { id: 'ember', name: 'Ember', desc: 'Black and red fire', swatch: ['#0a0404', '#ff6a1a', '#ff3b1f'] },
@@ -72,6 +74,17 @@ function Appearance() {
     <div class="theme-grid">${THEMES.map((t) => html`<button key=${t.id} class=${cls('theme-card', P.theme === t.id && 'active')} onClick=${() => setPref('theme', t.id)}>
       <div class="theme-swatch" style=${`background:linear-gradient(135deg, ${t.swatch[0]} 55%, ${t.swatch[1]} 55%, ${t.swatch[2]})`} />
       <b>${t.name}</b><span>${t.desc}</span></button>`)}</div>
+    <h3 class="settings-sub">Your themes</h3>
+    <p class="muted">Build your own with color sliders, start from a color combo, or add one a friend shared. Right-click a theme to edit, share or delete it.</p>
+    <div class="theme-grid">
+      ${(P.customThemes || []).map((t) => html`<div key=${t.id} role="button" tabindex="0" class=${cls('theme-card custom', P.theme === t.id && 'active')}
+        onClick=${() => setPref('theme', t.id)} onKeyDown=${(e) => e.key === 'Enter' && setPref('theme', t.id)} onContextMenu=${(e) => themeMenu(e, t)}>
+        <div class="theme-swatch" style=${`background:${themeSwatch(t)}`}>
+          <button class="theme-more" title="Edit, share or delete" onClick=${(e) => { e.stopPropagation(); themeMenu(e, t); }}><${Icon} name="ellipsis" size=${18} /></button></div>
+        <b>${t.name}</b><span>Custom theme</span></div>`)}
+      <button class="theme-card create" onClick=${() => openThemeStudio()}><div class="theme-swatch plus"><${Icon} name="plus" size=${30} /></div><b>Create a theme</b><span>Color sliders and combos</span></button>
+    </div>
+    <div class="settings-actions left"><${Btn} small icon="upload" onClick=${importThemeFile}>Import a theme file<//><${Btn} small icon="link" onClick=${importThemeCode}>Paste a share code<//></div>
     <h3 class="settings-sub">Chat</h3>
     <${SettingRow} title="Message style" desc="Bubbles puts your messages on the right. Cozy lines everything up on the left, like Discord.">
       <div class="seg small">${[['bubbles', 'Bubbles'], ['cozy', 'Cozy']].map(([id, label]) => html`<button key=${id} class=${cls(P.chatStyle === id && 'active')} onClick=${() => setPref('chatStyle', id)}>${label}</button>`)}</div><//>
