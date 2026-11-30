@@ -158,14 +158,25 @@ jobs:
             dist/Pyre-*-Setup.exe
             dist/Pyre-*-portable.zip
 
-      - name: Publish release (version tags only)
-        if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
-        with:
-          name: Pyre ${{ steps.ver.outputs.version }}
-          body: |
-            Download **Pyre-${{ steps.ver.outputs.version }}-Setup.exe** below and run it.
-            Windows may say "Windows protected your PC" because Pyre isn't code-signed yet: click **More info**, then **Run anyway**.
-          files: |
-            dist/Pyre-*-Setup.exe
-            dist/Pyre-*-portable.zip
+      # Every build of main replaces the release for the current version, so the Releases page
+      # always has the newest Setup.exe. Bump <Version> in host/Pyre.csproj to start a new release.
+      - name: Publish release
+        if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ver = "${{ steps.ver.outputs.version }}"
+          $tag = "v$ver"
+          $files = @((Get-Item dist/Pyre-*-Setup.exe).FullName, (Get-Item dist/Pyre-*-portable.zip).FullName)
+          $notes = "Download **Pyre-$ver-Setup.exe** below and run it.`n`nWindows may say `"Windows protected your PC`" because Pyre isn't code-signed yet: click **More info**, then **Run anyway**."
+          gh release view $tag --repo $env:GITHUB_REPOSITORY *> $null
+          $exists = $LASTEXITCODE -eq 0
+          if ($exists -and $env:GITHUB_REF -eq 'refs/heads/main') {
+            gh release delete $tag --repo $env:GITHUB_REPOSITORY --cleanup-tag --yes
+            if ($LASTEXITCODE -ne 0) { throw "Could not replace the existing $tag release" }
+            $exists = $false
+          }
+          if ($exists) { gh release upload $tag @files --repo $env:GITHUB_REPOSITORY --clobber }
+          else { gh release create $tag @files --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA --title "Pyre $ver" --notes $notes --latest }
+          if ($LASTEXITCODE -ne 0) { throw "Publishing the release failed" }

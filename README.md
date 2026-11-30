@@ -51,7 +51,7 @@ installer/   The Setup.exe wizard (Inno Setup).
 tools/       Demo data seeding and icon generation.
 ```
 
-Every push to `main` builds the app on GitHub Actions, runs the tests, starts the real `Pyre.exe` to check it loads, and uploads the installer as a build artifact. Pushing a tag such as `v0.1.0` also publishes it as a release.
+Every push to `main` builds the app on GitHub Actions, runs the tests, starts the real `Pyre.exe` to check it loads, and publishes the installer on the Releases page for the version set in `host/Pyre.csproj`.
 
 ## Working on Pyre
 
