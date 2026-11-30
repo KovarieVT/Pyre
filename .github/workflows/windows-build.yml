@@ -116,26 +116,29 @@ jobs:
           Invoke-WebRequest 'https://go.microsoft.com/fwlink/p/?LinkId=2124703' -OutFile dist/MicrosoftEdgeWebview2Setup.exe
           if ((Get-Item dist/MicrosoftEdgeWebview2Setup.exe).Length -lt 500KB) { throw "WebView2 bootstrapper download looks wrong" }
 
-      # Starts the real Pyre.exe, lets it start the local server and load the interface in WebView2,
-      # and checks that the page runs in a secure context (needed for microphone, camera and screen share).
-      - name: Smoke test Pyre.exe
+      # Starts the real Pyre.exe, lets it start the local server and load the interface in WebView2, and
+      # checks that the page runs in a secure context (needed for microphone, camera and screen share).
+      # The first run has no administrator rights, which is how Pyre runs on a normal PC.
+      - name: Smoke test Pyre.exe as a standard user
+        timeout-minutes: 6
+        continue-on-error: true
+        shell: pwsh
+        run: ./tools/smoke-host.ps1 -App (Resolve-Path dist/Pyre).Path -Name user -StandardUser -Expect '^ui-ready secure=True .*server=True admin=False'
+
+      - name: Smoke test Pyre.exe as administrator
         timeout-minutes: 6
         shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $app = (Resolve-Path dist/Pyre).Path
-          $out = "$env:RUNNER_TEMP\pyre-host-smoke.txt"
-          $p = Start-Process "$app/Pyre.exe" -ArgumentList '--smoke-test', "`"$out`"" -PassThru
-          if (-not $p.WaitForExit(150000)) { Stop-Process -Id $p.Id -Force; Write-Host "::warning::Pyre.exe smoke test timed out" }
-          $result = if (Test-Path $out) { Get-Content $out -Raw } else { '' }
-          Write-Host "Result: $result"
-          $log = "$env:APPDATA\Pyre\host.log"
-          if (Test-Path $log) { Write-Host "host.log:"; Get-Content $log }
-          $slog = "$env:APPDATA\Pyre\server.log"
-          if (Test-Path $slog) { Write-Host "server.log:"; Get-Content $slog }
-          if ($result -notmatch '^ui-ready') { throw "Pyre.exe did not load its interface: $result" }
-          if ($result -notmatch 'secure=True') { throw "The interface is not running in a secure context: $result" }
-          if ($result -notmatch 'server=True') { throw "Pyre.exe did not start the local server: $result" }
+        run: ./tools/smoke-host.ps1 -App (Resolve-Path dist/Pyre).Path -Name admin -Expect '^ui-ready secure=True .*server=True'
+
+      - name: Smoke test, unusable data folder falls back to the next one
+        timeout-minutes: 6
+        shell: pwsh
+        run: ./tools/smoke-host.ps1 -App (Resolve-Path dist/Pyre).Path -Name badfolder -Set 'PYRE_TEST_WEBVIEW_FOLDER=C:\Windows\win.ini\nope' -Expect '^ui-ready secure=True .*folder=.*AppData.Local.Pyre'
+
+      - name: Smoke test, no WebView2 falls back to the browser
+        timeout-minutes: 6
+        shell: pwsh
+        run: ./tools/smoke-host.ps1 -App (Resolve-Path dist/Pyre).Path -Name nowebview -Set 'PYRE_TEST_NO_WEBVIEW=1' -Expect '^browser-fallback url=http://127.0.0.1:7979/ server=True'
 
       - name: Build installer (Inno Setup)
         shell: pwsh

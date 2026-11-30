@@ -7,6 +7,7 @@ using System.Linq;
 using System.Net;
 using System.Net.NetworkInformation;
 using System.Net.Sockets;
+using System.Security.Principal;
 using System.Threading.Tasks;
 using System.Web.Script.Serialization;
 using System.Windows.Forms;
@@ -27,15 +28,21 @@ namespace Pyre
         // and because the page is plain http it may talk to a server on your network without TLS.
         private const string UiHost = "pyre.localhost";
         private const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
+        private const string BrowserFlags =
+            "--autoplay-policy=no-user-gesture-required" +
+            " --unsafely-treat-insecure-origin-as-secure=http://" + UiHost +
+            " --disable-features=BlockInsecurePrivateNetworkRequests,PrivateNetworkAccessSendPreflights,LocalNetworkAccessChecks";
 
         private readonly HostConfig cfg = HostConfig.Load();
         private readonly JavaScriptSerializer json = new JavaScriptSerializer();
         private readonly string appDir = AppDomain.CurrentDomain.BaseDirectory;
-        private readonly WebView2 web = new WebView2();
         private readonly NotifyIcon tray = new NotifyIcon();
         private readonly LocalServer server;
         private readonly bool startHidden;
         private readonly string smokeFile;
+        private WebView2 web;         // null until WebView2 has started
+        private string webFolder = ""; // the WebView2 data folder that worked
+        private bool browserMode;     // WebView2 could not start: Pyre is open in the default browser instead
         private bool quitting;
         private bool triedHttps;
         private DateTime lastBalloon = DateTime.MinValue;
@@ -53,10 +60,6 @@ namespace Pyre
             StartPosition = FormStartPosition.Manual;
             RestoreWindow();
 
-            web.Dock = DockStyle.Fill;
-            web.DefaultBackgroundColor = BackColor;
-            Controls.Add(web);
-
             var menu = new ContextMenuStrip();
             menu.Items.Add("Open Pyre", null, (s, e) => ShowWindow());
             menu.Items.Add("Quit Pyre", null, (s, e) => Quit());
@@ -71,7 +74,7 @@ namespace Pyre
             {
                 try { if (IsHandleCreated && !IsDisposed) BeginInvoke(new Action(SendState)); } catch { }
             };
-            Activated += (s, e) => { try { web.Focus(); } catch { } };
+            Activated += (s, e) => { try { if (web != null) web.Focus(); } catch { } };
         }
 
         // ------------------------------------------------------------ start-up
@@ -79,10 +82,11 @@ namespace Pyre
         {
             base.OnLoad(e);
             ApplyCaption("#0b0404");
+            Program.Log("Pyre " + Application.ProductVersion + " starting from " + appDir + (IsElevated() ? " (administrator)" : ""));
             if (cfg.LocalServer) server.Start(cfg.Port, cfg.Lan);
             if (smokeFile != null)
             {
-                var timeout = new Timer { Interval = 60000 };
+                var timeout = new Timer { Interval = 90000 };
                 timeout.Tick += (s, a) => FinishSmokeTest("timeout: the interface never reported ready");
                 timeout.Start();
             }
@@ -93,14 +97,16 @@ namespace Pyre
             catch (Exception ex)
             {
                 Program.Log(ex);
+                // The window engine is unavailable on this PC. Pyre still works: open it in the browser.
+                if (await StartBrowserMode()) return;
                 if (smokeFile != null)
                 {
                     FinishSmokeTest("error: " + ex);
                     return;
                 }
                 MessageBox.Show(this,
-                    "Pyre couldn't start its display engine (Microsoft Edge WebView2).\n\n" + ex.Message +
-                    "\n\nInstall the WebView2 Runtime from https://go.microsoft.com/fwlink/p/?LinkId=2124703 and start Pyre again.",
+                    "Pyre couldn't start its display engine (Microsoft Edge WebView2), and couldn't open in your browser either.\n\n" +
+                    ex.Message + "\n\nA report was saved to:\n" + Program.LogPath,
                     "Pyre", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 Quit();
             }
@@ -112,17 +118,88 @@ namespace Pyre
             if (startHidden) Hide(); // started with Windows: wait quietly in the tray
         }
 
+        private static bool IsElevated()
+        {
+            try
+            {
+                using (var id = WindowsIdentity.GetCurrent())
+                {
+                    return new WindowsPrincipal(id).IsInRole(WindowsBuiltInRole.Administrator);
+                }
+            }
+            catch { return false; }
+        }
+
+        /// <summary>
+        /// Places WebView2 may keep its data (sign-in, settings, cache), best first. An administrator
+        /// session gets its own folder because WebView2 refuses to share one across privilege levels.
+        /// </summary>
+        private static List<string> DataFolders()
+        {
+            var suffix = IsElevated() ? "-Admin" : "";
+            var list = new List<string>();
+            var forced = Environment.GetEnvironmentVariable("PYRE_TEST_WEBVIEW_FOLDER"); // used by the automated build
+            if (!string.IsNullOrEmpty(forced)) list.Add(forced);
+            list.Add(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Pyre", "WebView2" + suffix));
+            list.Add(Path.Combine(HostConfig.Dir, "WebView2" + suffix));
+            list.Add(Path.Combine(Path.GetTempPath(), "Pyre.WebView2" + suffix));
+            return list;
+        }
+
         private async Task InitWebView()
         {
-            var userData = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Pyre", "WebView2");
-            var options = new CoreWebView2EnvironmentOptions(
-                "--autoplay-policy=no-user-gesture-required" +
-                " --unsafely-treat-insecure-origin-as-secure=http://" + UiHost +
-                " --disable-features=BlockInsecurePrivateNetworkRequests,PrivateNetworkAccessSendPreflights,LocalNetworkAccessChecks");
-            var env = await CoreWebView2Environment.CreateAsync(null, userData, options);
-            await web.EnsureCoreWebView2Async(env);
+            if (Environment.GetEnvironmentVariable("PYRE_TEST_NO_WEBVIEW") == "1") throw new InvalidOperationException("WebView2 disabled for testing");
+            try { Program.Log("WebView2 runtime " + CoreWebView2Environment.GetAvailableBrowserVersionString()); }
+            catch (Exception ex) { Program.Log("WebView2 runtime not found: " + ex.Message); }
 
-            var core = web.CoreWebView2;
+            Exception last = null;
+            var folders = DataFolders();
+            for (var i = 0; i <= folders.Count; i++)
+            {
+                // Last resort: the final folder again, without Pyre's extra engine switches.
+                var folder = folders[Math.Min(i, folders.Count - 1)];
+                var flags = i < folders.Count ? BrowserFlags : null;
+                var stage = "preparing the data folder";
+                WebView2 view = null;
+                try
+                {
+                    Directory.CreateDirectory(folder);
+                    var probe = Path.Combine(folder, "write-test-" + Guid.NewGuid().ToString("N") + ".tmp");
+                    File.WriteAllText(probe, "ok");
+                    File.Delete(probe);
+
+                    stage = "creating the environment";
+                    var env = await CoreWebView2Environment.CreateAsync(null, folder, new CoreWebView2EnvironmentOptions(flags));
+
+                    stage = "creating the view";
+                    view = new WebView2 { Dock = DockStyle.Fill, DefaultBackgroundColor = BackColor };
+                    Controls.Add(view);
+                    await view.EnsureCoreWebView2Async(env);
+
+                    stage = "loading the interface";
+                    web = view;
+                    webFolder = folder;
+                    Configure(view.CoreWebView2);
+                    Program.Log("WebView2 started with data folder " + folder + (flags == null ? " (no extra switches)" : ""));
+                    return;
+                }
+                catch (Exception ex)
+                {
+                    last = new InvalidOperationException(
+                        "Failed while " + stage + " (0x" + ex.HResult.ToString("X8") + "): " + ex.Message + "\nData folder: " + folder, ex);
+                    Program.Log("WebView2 attempt " + (i + 1) + " failed while " + stage + " in " + folder + ": " + ex);
+                    web = null;
+                    if (view != null)
+                    {
+                        try { Controls.Remove(view); view.Dispose(); } catch { }
+                    }
+                }
+            }
+            throw last ?? new InvalidOperationException("WebView2 could not start");
+        }
+
+        private void Configure(CoreWebView2 core)
+        {
             core.SetVirtualHostNameToFolderMapping(UiHost, Path.Combine(appDir, "ui"), CoreWebView2HostResourceAccessKind.Allow);
             core.Settings.AreDefaultContextMenusEnabled = false;
             core.Settings.IsStatusBarEnabled = false;
@@ -153,6 +230,69 @@ namespace Pyre
             };
             core.WebMessageReceived += OnWebMessage;
             core.Navigate("http://" + UiHost + "/index.html");
+        }
+
+        // ------------------------------------------------------------ browser fallback
+        private string BrowserUrl
+        {
+            get { return "http://127.0.0.1:" + cfg.Port + "/"; }
+        }
+
+        /// <summary>
+        /// When WebView2 cannot start, serve the same interface from the local server and open it in
+        /// the default browser. Pyre keeps running in the tray so the server stays up.
+        /// </summary>
+        private async Task<bool> StartBrowserMode()
+        {
+            if (!server.Installed) return false;
+            if (!server.Running) server.Start(cfg.Port, cfg.Lan);
+            var up = false;
+            for (var i = 0; i < 40 && !up; i++)
+            {
+                up = await Task.Run(() => ServerAnswers());
+                if (!up) await Task.Delay(250);
+            }
+            if (!up)
+            {
+                Program.Log("Browser fallback failed: the local server did not answer on port " + cfg.Port);
+                return false;
+            }
+            Program.Log("WebView2 unavailable; running in the default browser at " + BrowserUrl);
+            if (smokeFile != null)
+            {
+                FinishSmokeTest("browser-fallback url=" + BrowserUrl + " server=" + server.Running);
+                return true;
+            }
+            browserMode = true;
+            ShowInTaskbar = false;
+            Hide();
+            OpenExternal(BrowserUrl);
+            if (!cfg.BrowserModeExplained)
+            {
+                cfg.BrowserModeExplained = true;
+                cfg.Save();
+                MessageBox.Show(
+                    "Pyre couldn't open its own window on this PC, so it opened in your web browser instead. Everything works the same there.\n\n" +
+                    "Pyre keeps running in the tray, next to the clock. Click the flame to open Pyre again, or right-click it to quit.\n\n" +
+                    "A report on what went wrong was saved to:\n" + Program.LogPath,
+                    "Pyre", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            }
+            return true;
+        }
+
+        private bool ServerAnswers()
+        {
+            try
+            {
+                var req = (HttpWebRequest)WebRequest.Create(BrowserUrl + "api/health");
+                req.Timeout = 1500;
+                req.Proxy = null;
+                using (var res = (HttpWebResponse)req.GetResponse())
+                {
+                    return res.StatusCode == HttpStatusCode.OK;
+                }
+            }
+            catch { return false; }
         }
 
         private static bool IsOurs(string uri)
@@ -187,13 +327,14 @@ namespace Pyre
                     {
                         object secure;
                         m.TryGetValue("secure", out secure);
-                        FinishSmokeTest("ui-ready secure=" + secure + " href=" + Str(m, "href") + " server=" + server.Running);
+                        FinishSmokeTest("ui-ready secure=" + secure + " href=" + Str(m, "href") + " server=" + server.Running +
+                                        " admin=" + IsElevated() + " folder=" + webFolder);
                     }
                     break;
                 case "theme": ApplyCaption(Str(m, "caption")); break;
                 case "notify": Notify(Str(m, "title"), Str(m, "body")); break;
                 case "openExternal": OpenExternal(Str(m, "url")); break;
-                case "devtools": web.CoreWebView2.OpenDevToolsWindow(); break;
+                case "devtools": if (web != null) web.CoreWebView2.OpenDevToolsWindow(); break;
                 case "set":
                     object value;
                     m.TryGetValue("value", out value);
@@ -207,7 +348,7 @@ namespace Pyre
             try { File.WriteAllText(smokeFile, result); } catch { }
             server.Dispose();
             tray.Visible = false;
-            Environment.Exit(result.StartsWith("ui-ready") ? 0 : 2);
+            Environment.Exit(result.StartsWith("ui-ready") || result.StartsWith("browser-fallback") ? 0 : 2);
         }
 
         private static string Str(Dictionary<string, object> m, string key)
@@ -241,7 +382,7 @@ namespace Pyre
 
         private void SendState()
         {
-            if (web.CoreWebView2 == null) return;
+            if (web == null || web.CoreWebView2 == null) return;
             var state = new Dictionary<string, object>
             {
                 { "type", "state" },
@@ -316,6 +457,11 @@ namespace Pyre
 
         private void ShowWindow()
         {
+            if (browserMode)
+            {
+                OpenExternal(BrowserUrl);
+                return;
+            }
             Show();
             if (WindowState == FormWindowState.Minimized) WindowState = cfg.Maximized ? FormWindowState.Maximized : FormWindowState.Normal;
             Activate();
@@ -340,8 +486,8 @@ namespace Pyre
 
         protected override void OnFormClosing(FormClosingEventArgs e)
         {
-            SaveWindow();
-            if (!quitting && cfg.CloseToTray && e.CloseReason == CloseReason.UserClosing)
+            if (!browserMode) SaveWindow();
+            if (!quitting && !browserMode && cfg.CloseToTray && e.CloseReason == CloseReason.UserClosing)
             {
                 e.Cancel = true;
                 Hide();

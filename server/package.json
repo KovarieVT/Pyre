@@ -1,6 +1,6 @@
 {
   "name": "pyre-server",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "type": "module",
   "description": "Pyre chat server: REST API + realtime gateway",
@@ -9,6 +9,10 @@
     "start": "node src/index.js",
     "test": "node test/api.test.js"
   },
-  "engines": { "node": ">=22.13" },
-  "dependencies": { "ws": "^8.18.0" }
+  "engines": {
+    "node": ">=22.13"
+  },
+  "dependencies": {
+    "ws": "^8.18.0"
+  }
 }

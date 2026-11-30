@@ -12,6 +12,7 @@ namespace Pyre
         public int Port = 7979;
         public bool CloseToTray = true;
         public bool TrayTipShown = false;
+        public bool BrowserModeExplained = false;
         public int X = -1;
         public int Y = -1;
         public int Width = 1480;
