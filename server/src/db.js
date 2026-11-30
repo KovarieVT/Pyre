@@ -106,8 +106,9 @@ export function newId() {
 }
 
 export function openDb(dataDir) {
-  fs.mkdirSync(dataDir, { recursive: true });
-  const file = dataDir === ':memory:' ? ':memory:' : path.join(dataDir, 'pyre.db');
+  const memory = dataDir === ':memory:';
+  if (!memory) fs.mkdirSync(dataDir, { recursive: true });
+  const file = memory ? ':memory:' : path.join(dataDir, 'pyre.db');
   const db = new DatabaseSync(file);
   db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA synchronous = NORMAL;');
   db.exec(SCHEMA);
